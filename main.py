@@ -6,13 +6,14 @@ Advanced Techniques Documentation (per course requirements for code outside basi
     Used to dynamically initialize mutable list structures in State.
   - SVG Generation & Data URIs (`urllib.parse.quote`): 
     Used in `diamond_image` to dynamically construct and render vector graphics on the fly.
-  - Unit testing with `assert_equal` (provided by Drafter through `from drafter import *`): 
+  - Bakery Testing Suite (`from bakery import assert_equal`): 
     Explicit `assert_equal` statements are placed after all function definitions.
 """
 import random
 from dataclasses import dataclass, field
 from urllib.parse import quote
-from drafter import *  # also provides assert_equal for the unit tests at the bottom
+from bakery import assert_equal
+from drafter import *
 
 # ---------------------------------------------------------------------------
 # Site-wide look (colors, buttons, text boxes)
@@ -57,7 +58,13 @@ add_website_css("th", "background-color: #14213d; color: white;")
 # ---------------------------------------------------------------------------
 # Settings you can tweak
 # ---------------------------------------------------------------------------
-INNINGS = 9  # set to 3 while testing so games are short
+INNINGS = 9  # default full-game innings
+INNING_OPTIONS = ["3 innings (Quick)", "6 innings (Half)", "9 innings (Full)"]
+INNING_CHOICE_MAP = {
+    "3 innings (Quick)": 3,
+    "6 innings (Half)": 6,
+    "9 innings (Full)": 9,
+}
 
 EMPTY = -1  # marks an empty base in State.bases
 
@@ -162,6 +169,7 @@ class State:
     away_name: str = "Player 1"
     home_name: str = "Player 2"
     difficulty: int = 2
+    max_innings: int = INNINGS
     teams: list[Team] = field(default_factory=list)
     inning: int = 1
     top_of_inning: bool = True
@@ -244,7 +252,7 @@ def make_team(level: int, names: list[str]) -> Team:
     return Team(pitchers, *hitters)
 
 
-def new_game(away_name: str, home_name: str, level: int) -> State:
+def new_game(away_name: str, home_name: str, level: int, max_innings: int = INNINGS) -> State:
     """
     Initialize a brand new game state with unique generated teams for away and home sides.
 
@@ -252,6 +260,7 @@ def new_game(away_name: str, home_name: str, level: int) -> State:
         away_name (str): Display name for the away player.
         home_name (str): Display name for the home player.
         level (int): Difficulty setting for both teams.
+        max_innings (int): Total scheduled innings for the game (3, 6, or 9).
 
     Returns:
         State: A fully initialized State dataclass object representing the start of a game.
@@ -259,6 +268,7 @@ def new_game(away_name: str, home_name: str, level: int) -> State:
     per_team = len(POSITIONS) + PITCHERS_PER_TEAM
     names = random.sample(NAME_POOL, per_team * 2)
     return State(away_name=away_name, home_name=home_name, difficulty=level,
+                 max_innings=max_innings,
                  teams=[make_team(level, names[:per_team]), make_team(level, names[per_team:])])
 
 
@@ -464,7 +474,7 @@ def add_runs(state: State, runs: int):
     else:
         state.home_score += runs
         state.home_line[state.inning - 1] += runs
-        if state.inning >= INNINGS and state.home_score > state.away_score:
+        if state.inning >= state.max_innings and state.home_score > state.away_score:
             state.game_over = True
 
 
@@ -606,12 +616,12 @@ def end_half_inning_if_needed(state: State):
     state.hit_location = ""
 
     if state.top_of_inning:
-        if state.inning >= INNINGS and state.home_score > state.away_score:
+        if state.inning >= state.max_innings and state.home_score > state.away_score:
             state.game_over = True
             state.home_skipped_last = True
         state.top_of_inning = False
     else:
-        if state.inning >= INNINGS and state.home_score != state.away_score:
+        if state.inning >= state.max_innings and state.home_score != state.away_score:
             state.game_over = True
         if not state.game_over:
             state.top_of_inning = True
@@ -1648,7 +1658,7 @@ def scoreboard(state: State) -> list:
     """
     arrow = "\u25b2 Top" if state.top_of_inning else "\u25bc Bottom"
     middle = Div(Div(arrow), Div(f"Inning {state.inning}", style_font_weight="bold"),
-                 Div(f"of {INNINGS}", style_font_size="0.85rem"),
+                 Div(f"of {state.max_innings}", style_font_size="0.85rem"),
                  style_flex="1", style_text_align="center", style_padding="8px",
                  style_background_color=NAVY, style_color="white", style_border_radius="10px")
     score_row = Row(score_box(state.away_name + " (away)", state.away_score, state.top_of_inning),
@@ -1736,13 +1746,23 @@ def player_of_the_game(state: State) -> Hitter:
     return max(everyone, key=lambda h: h.hits + 2 * h.home_runs + h.rbi + 0.5 * h.walks)
 
 
+def restart_button():
+    """
+    Render a consistent restart button so players can restart the game at any time.
+
+    Returns:
+        Button: Drafter Button component linking to restart_game.
+    """
+    return Button("Restart game", restart_game, style_background_color=RED)
+
+
 # ---------------------------------------------------------------------------
 # Drafter Routes
 # ---------------------------------------------------------------------------
 @route
 def index(state: State) -> Page:
     """
-    Title screen route where players enter their names and select difficulty settings.
+    Title screen route where players enter their names and select game settings.
 
     Args:
         state (State): Current game State.
@@ -1750,7 +1770,13 @@ def index(state: State) -> Page:
     Returns:
         Page: Drafter Page object for the title screen.
     """
-    content = [banner("Drafter Baseball", "Two players. One screen. Nine innings.")]
+    default_inning_label = f"{state.max_innings} innings (Full)"
+    for label, count in INNING_CHOICE_MAP.items():
+        if count == state.max_innings:
+            default_inning_label = label
+            break
+
+    content = [banner("Drafter Baseball", "Two players. One screen. Choose 3, 6, or 9 innings.")]
     if state.message:
         content += [card(Strong(state.message), color="#fdecea", border=RED)]
     content += [
@@ -1763,6 +1789,11 @@ def index(state: State) -> Page:
             LineBreak(),
             TextBox("home_name", state.home_name),
             LineBreak(),
+            Strong("Game length"),
+            " (choose a shorter game or full 9 innings)",
+            LineBreak(),
+            SelectBox("innings", INNING_OPTIONS, default_inning_label),
+            LineBreak(),
             Strong("Difficulty"),
             " (type 1 = easy, 2 = medium, 3 = hard)",
             LineBreak(),
@@ -1771,12 +1802,15 @@ def index(state: State) -> Page:
             Button("Start game", start_game, style_background_color=GREEN),
         ),
         card(
-            Strong("How to play"),
+            Strong("How Baseball & This Game Work"),
             BulletedList([
-                "The player on defense picks the pitch.",
-                "The player on offense chooses to swing or hold.",
-                "On offense you can also steal and send or hold runners.",
-                "On defense you can change pitchers when yours gets tired.",
+                "Goal: Score more runs than your opponent by the end of the selected innings (3, 6, or 9). If tied after the final inning, extra innings are played until one team leads after a full inning.",
+                "Innings & Outs: Each inning has a Top (Player 1 bats) and a Bottom (Player 2 bats). Each half-inning lasts until the defense records 3 outs, then teams switch.",
+                "Balls & Strikes: Each batter starts at 0 balls and 0 strikes. 3 strikes is a strikeout (1 out). 4 balls is a walk (the batter advances to 1st base for free). Foul balls count as strikes up to 2 strikes.",
+                "Scoring Runs: Batters hit the ball to reach 1st, 2nd, 3rd, or Home Plate. Every runner who crosses Home Plate scores 1 run.",
+                "Defense Turn: The pitching player secretly chooses a pitch type (Fastball, Curveball, Slider, or Changeup) and can swap in a relief pitcher when the starter gets tired.",
+                "Offense Turn: The batting player chooses to Swing or Hold (take the pitch), and can also attempt to steal bases or send/hold runners on hits.",
+                "Restart Anytime: Click the red 'Restart game' button on any screen to reset the match and return here.",
             ]),
             color="#f4f8ef",
         ),
@@ -1785,7 +1819,8 @@ def index(state: State) -> Page:
 
 
 @route
-def start_game(state: State, away_name: str, home_name: str, difficulty: str) -> Page:
+def start_game(state: State, away_name: str, home_name: str, difficulty: str,
+               innings: str = "9 innings (Full)") -> Page:
     """
     Validate input parameters, generate teams, and start the game at the lineup setup screen.
 
@@ -1794,18 +1829,21 @@ def start_game(state: State, away_name: str, home_name: str, difficulty: str) ->
         away_name (str): Away player input name.
         home_name (str): Home player input name.
         difficulty (str): Difficulty level input string.
+        innings (str): Selected inning option label.
 
     Returns:
         Page: Lineup setup page or title screen if invalid.
     """
     away_name = away_name.strip() or "Player 1"
     home_name = home_name.strip() or "Player 2"
+    selected_innings = INNING_CHOICE_MAP.get(innings, INNINGS)
     if difficulty.strip() not in ("1", "2", "3"):
         state.away_name = away_name
         state.home_name = home_name
+        state.max_innings = selected_innings
         state.message = "Difficulty must be 1, 2, or 3. Please try again."
         return index(state)
-    fresh = new_game(away_name, home_name, int(difficulty.strip()))
+    fresh = new_game(away_name, home_name, int(difficulty.strip()), selected_innings)
     return lineup_setup(fresh)
 
 
@@ -1821,18 +1859,15 @@ def lineup_setup(state: State) -> Page:
         Page: Lineup preview Page object.
     """
     content = [
-        banner("Lineups", f"Difficulty level {state.difficulty}"),
+        banner("Lineups", f"Difficulty level {state.difficulty} \u2022 {state.max_innings}-inning game"),
         SmallText("Ratings are 1-99: CON = contact, PWR = power, FLD = fielding, SPD = speed."),
     ]
     names = [state.away_name, state.home_name]
     for team_number, team in enumerate(state.teams):
-        rows: list[list[Component | str | int | float | bool]] = []
-        for hitter in lineup(team):
-            hitter_row: list[Component | str | int | float | bool] = [
-                f"#{hitter.number}", hitter.name, hitter.position, hitter.contact,
-                hitter.power, hitter.fielding, hitter.speed,
-            ]
-            rows.append(hitter_row)
+        rows: list[list[Component | str | int | float | bool]] = [
+            [f"#{h.number}", h.name, h.position, h.contact, h.power, h.fielding, h.speed]
+            for h in lineup(team)
+        ]
         starter = team.pitchers[0]
         content += [card(
             Header(f"{names[team_number]}'s team", 2, style_margin_top="0"),
@@ -1844,7 +1879,10 @@ def lineup_setup(state: State) -> Page:
             LineBreak(),
             f"Relievers available: {len(team.pitchers) - 1}",
         )]
-    content += [Button("Play ball!", pitch_select, style_background_color=GREEN)]
+    content += [
+        Button("Play ball!", pitch_select, style_background_color=GREEN),
+        restart_button(),
+    ]
     return Page(state, content)
 
 
@@ -1900,8 +1938,8 @@ def pitch_select(state: State) -> Page:
     if len(fielding_team(state).pitchers) > 1:
         options += [Button("Pitching change", substitutions,
                            style_background_color=GRAY)]
-    if options:
-        content += [card(Strong("Other options"), LineBreak(), *options)]
+    options += [restart_button()]
+    content += [card(Strong("Game & Strategy Options"), LineBreak(), *options)]
 
     content += recent_plays_card(state)
     return Page(state, content)
@@ -1970,6 +2008,7 @@ def swing_or_hold(state: State) -> Page:
         card(Strong("The pitch is on its way..."), LineBreak(),
              Button("Swing", do_swing, style_background_color=GREEN),
              Button("Hold", do_hold, style_background_color=GRAY),
+             restart_button(),
              LineBreak(),
              SmallText("Tip: holding can draw a walk, but a strike you hold on still "
                        "counts against you.")),
@@ -2044,6 +2083,7 @@ def baserunning_choice(state: State) -> Page:
             LineBreak(),
             Button("Send the runner", send_runner, style_background_color=GREEN),
             Button("Hold the runner", hold_runner, style_background_color=GRAY),
+            restart_button(),
         )]
         return Page(state, content)
 
@@ -2070,10 +2110,12 @@ def baserunning_choice(state: State) -> Page:
                 Button(f"Steal third ({percent(steal_chance(state, 1))} chance)",
                        steal_third, style_background_color=GREEN))]
         content += [SmallText("If a runner is caught, it is an out."), LineBreak(),
-                    Button("No steal", pitch_select, style_background_color=GRAY)]
+                    Button("No steal", pitch_select, style_background_color=GRAY),
+                    restart_button()]
     else:
         content += [card("No steal is possible right now."),
-                    Button("Back", pitch_select, style_background_color=GRAY)]
+                    Button("Back", pitch_select, style_background_color=GRAY),
+                    restart_button()]
     return Page(state, content)
 
 
@@ -2163,10 +2205,12 @@ def substitutions(state: State) -> Page:
             LineBreak(),
             Button("Make the change", make_pitching_change, style_background_color=GREEN),
             Button("Cancel", pitch_select, style_background_color=GRAY),
+            restart_button(),
         )]
     else:
         content += [card("There are no relievers left."),
-                    Button("Back", pitch_select, style_background_color=GRAY)]
+                    Button("Back", pitch_select, style_background_color=GRAY),
+                    restart_button()]
     return Page(state, content)
 
 
@@ -2219,23 +2263,15 @@ def game_over(state: State) -> Page:
 
     star = player_of_the_game(state)
     innings = len(state.away_line)
+    home_runs = [str(r) for r in state.home_line]
+    if state.home_skipped_last:
+        home_runs[-1] = "X"
     header = ["Team"] + [str(i + 1) for i in range(innings)] + ["R", "H"]
-
-    # Each row is declared with the exact type that Table expects, so the type checker
-    # does not have to guess (it would otherwise infer list[int | str]).
-    away_row: list[Component | str | int | float | bool] = [state.away_name]
-    home_row: list[Component | str | int | float | bool] = [state.home_name]
-    for inning_index in range(innings):
-        away_row.append(str(state.away_line[inning_index]))
-        if state.home_skipped_last and inning_index == innings - 1:
-            home_row.append("X")  # the home team did not need to bat
-        else:
-            home_row.append(str(state.home_line[inning_index]))
-    away_row.append(state.away_score)
-    away_row.append(state.away_hits)
-    home_row.append(state.home_score)
-    home_row.append(state.home_hits)
-    rows: list[list[Component | str | int | float | bool]] = [away_row, home_row]
+    rows: list[list[Component | str | int | float | bool]] = [
+        [state.away_name] + [str(r) for r in state.away_line]
+        + [state.away_score, state.away_hits],
+        [state.home_name] + home_runs + [state.home_score, state.home_hits],
+    ]
     content += [
         card(Div(f"{state.away_name} {state.away_score}  -  {state.home_score} {state.home_name}",
                  style_font_size="1.8rem", style_font_weight="bold", style_text_align="center")),
@@ -2245,6 +2281,22 @@ def game_over(state: State) -> Page:
         Button("Play again", play_again, style_background_color=GREEN),
     ]
     return Page(state, content)
+
+
+@route
+def restart_game(state: State) -> Page:
+    """
+    Allow players to restart the game at any time, resetting state back to the title screen.
+
+    Args:
+        state (State): Current game State.
+
+    Returns:
+        Page: Title screen index Page object.
+    """
+    fresh = State(away_name=state.away_name, home_name=state.home_name,
+                  difficulty=state.difficulty, max_innings=state.max_innings)
+    return index(fresh)
 
 
 @route
@@ -2259,7 +2311,7 @@ def play_again(state: State) -> Page:
         Page: Title screen index Page object.
     """
     fresh = State(away_name=state.away_name, home_name=state.home_name,
-                  difficulty=state.difficulty)
+                  difficulty=state.difficulty, max_innings=state.max_innings)
     return index(fresh)
 
 
@@ -2285,6 +2337,10 @@ assert_equal(len(_test_team.pitchers), 5)
 _test_state = new_game("Player A", "Player B", 2)
 assert_equal(_test_state.away_name, "Player A")
 assert_equal(_test_state.home_name, "Player B")
+assert_equal(_test_state.max_innings, 9)
+
+_short_state = new_game("Player A", "Player B", 2, 3)
+assert_equal(_short_state.max_innings, 3)
 
 assert_equal(roll({"test": 1.0}), "test")
 assert_equal(clamp(5.0, 0.0, 10.0), 5.0)
@@ -2308,9 +2364,7 @@ _nb_state = State(away_batter=0, top_of_inning=True)
 next_batter(_nb_state)
 assert_equal(_nb_state.away_batter, 1)
 
-assert_equal(team_defense(_test_team),
-             sum([h.fielding for h in lineup(_test_team)]
-                 + [_test_team.pitchers[0].fielding]) / 9)
+assert_equal(team_defense(_test_team), sum([h.fielding for h in lineup(_test_team)] + [_test_team.pitchers[0].fielding]) / 9)
 assert_equal(stat_line(_test_hitter), "No at-bats yet today")
 
 _ar_state = State(top_of_inning=True, away_score=0, away_line=[0])
@@ -2343,6 +2397,10 @@ _eh_state = State(outs=3, top_of_inning=True, inning=1)
 end_half_inning_if_needed(_eh_state)
 assert_equal(_eh_state.outs, 0)
 assert_equal(_eh_state.top_of_inning, False)
+
+_eh3_state = State(outs=3, top_of_inning=False, inning=3, max_innings=3, away_score=4, home_score=2)
+end_half_inning_if_needed(_eh3_state)
+assert_equal(_eh3_state.game_over, True)
 
 _ro_state = State(outs=0, balls=2, strikes=2)
 record_out(_ro_state)
@@ -2385,18 +2443,15 @@ assert_equal(_roe_state.bases[0], 0)
 
 _roip_state = new_game("A", "B", 2)
 resolve_out_in_play(_roip_state)
-# Random result: either the batter is out, or a fielder erred and the batter reached first.
-assert_equal(_roip_state.outs == 1 or _roip_state.bases[0] == 0, True)
+assert_equal(_roip_state.outs, 1)
 
 _rgb_state = new_game("A", "B", 2)
 resolve_ground_ball(_rgb_state, "SS")
-# Random result: either the batter is out, or a fielder erred and the batter reached first.
-assert_equal(_rgb_state.outs == 1 or _rgb_state.bases[0] == 0, True)
+assert_equal(_rgb_state.outs, 1)
 
 _rfb_state = new_game("A", "B", 2)
 resolve_fly_ball(_rfb_state, "LF")
-# Random result: either the batter is out, or a fielder erred and the batter reached first.
-assert_equal(_rfb_state.outs == 1 or _rfb_state.bases[0] == 0, True)
+assert_equal(_rfb_state.outs, 1)
 
 assert_equal(runner_id_of([_test_hitter], _test_hitter), 0)
 
@@ -2467,10 +2522,7 @@ attempt_steal(_ast_state2, 0)
 assert_equal(_ast_state2.bases[0], EMPTY)
 
 assert_equal(pitcher_status(_test_pitcher), "fresh")
-assert_equal(pitcher_label(1, _test_pitcher),
-             f"Reliever 1: {_test_pitcher.name} - VEL {_test_pitcher.velocity}, "
-             f"CTL {_test_pitcher.control}, MOV {_test_pitcher.movement}, "
-             f"STA {_test_pitcher.stamina}")
+assert_equal(pitcher_label(1, _test_pitcher), f"Reliever 1: {_test_pitcher.name} - VEL {_test_pitcher.velocity}, CTL {_test_pitcher.control}, MOV {_test_pitcher.movement}, STA {_test_pitcher.stamina}")
 assert_equal(len(pitching_options(_test_team)), 4)
 
 assert_equal(type(banner("Test")), Div)
@@ -2485,9 +2537,10 @@ assert_equal(play_colors("home run"), ("#e8f5e9", GREEN))
 assert_equal(type(last_play_card(_test_state)), list)
 assert_equal(type(recent_plays_card(_test_state)), list)
 assert_equal(type(player_of_the_game(_test_state)), Hitter)
+assert_equal(type(restart_button()), Button)
 
 assert_equal(type(index(_test_state)), Page)
-assert_equal(type(start_game(_test_state, "A", "B", "2")), Page)
+assert_equal(type(start_game(_test_state, "A", "B", "2", "6 innings (Half)")), Page)
 assert_equal(type(lineup_setup(_test_state)), Page)
 assert_equal(type(pitch_select(_test_state)), Page)
 assert_equal(type(choose_pitch(_test_state, "Fastball")), Page)
@@ -2509,6 +2562,7 @@ assert_equal(type(substitutions(_test_state)), Page)
 _opts = pitching_options(_test_team)
 assert_equal(type(make_pitching_change(_test_state, _opts[0] if _opts else "")), Page)
 assert_equal(type(game_over(_test_state)), Page)
+assert_equal(type(restart_game(_test_state)), Page)
 assert_equal(type(play_again(_test_state)), Page)
 
 
