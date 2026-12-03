@@ -31,8 +31,8 @@ set_site_information(
     author="William A. Davis",
     description="Organize and execute a 2-player baseball game.",
     sources="Thank you to all of the University of Delaware CISC106 team, especially Proffesor Wassil.",
-    planning=["plan.docx", "design.docx"],
-    links=["https://wadavis-commits.github.io/2-player-baseball-game/"]
+    planning=["plan.pdf", "design.pdf"],
+    links=["https://github.com/your-username/your-repository"]
 )
 hide_debug_information()
 set_website_framed(False)
@@ -2267,11 +2267,14 @@ def game_over(state: State) -> Page:
     if state.home_skipped_last:
         home_runs[-1] = "X"
     header = ["Team"] + [str(i + 1) for i in range(innings)] + ["R", "H"]
-    rows: list[list[Component | str | int | float | bool]] = [
+    away_row: list[Component | str | int | float | bool] = (
         [state.away_name] + [str(r) for r in state.away_line]
-        + [state.away_score, state.away_hits],
-        [state.home_name] + home_runs + [state.home_score, state.home_hits],
-    ]
+        + [state.away_score, state.away_hits]
+    )
+    home_row: list[Component | str | int | float | bool] = (
+        [state.home_name] + home_runs + [state.home_score, state.home_hits]
+    )
+    rows: list[list[Component | str | int | float | bool]] = [away_row, home_row]
     content += [
         card(Div(f"{state.away_name} {state.away_score}  -  {state.home_score} {state.home_name}",
                  style_font_size="1.8rem", style_font_weight="bold", style_text_align="center")),
