@@ -31,7 +31,7 @@ set_site_information(
     author="William A. Davis",
     description="Organize and execute a 2-player baseball game.",
     sources="Thank you to all of the University of Delaware CISC106 team, especially Proffesor Wassil.",
-    planning=["plan.pdf", "design.pdf"],
+    planning=["plan.docx", "design.docx"],
     links=["https://github.com/your-username/your-repository"]
 )
 hide_debug_information()
